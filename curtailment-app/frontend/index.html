@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Curtailment Forecasting & Flexibility Dispatch — Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #f7f8fa;
+    --card: #ffffff;
+    --text: #1a1d23;
+    --muted: #6b7280;
+    --accent: #1a7f5a;      /* clean-energy green */
+    --danger: #c1440e;      /* curtailment-risk orange/red */
+    --line-cap: #9ca3af;
+    --border: #e5e7eb;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 32px;
+  }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .subtitle { color: var(--muted); margin: 0 0 28px; font-size: 14px; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 2fr 1fr;
+    gap: 20px;
+    align-items: start;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px 22px;
+  }
+  .card h2 { font-size: 15px; margin: 0 0 16px; color: var(--text); }
+
+  .summary-row { display: flex; gap: 14px; margin-bottom: 20px; flex-wrap: wrap; }
+  .stat {
+    flex: 1;
+    min-width: 140px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+  }
+  .stat .label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .stat .value { font-size: 24px; font-weight: 700; }
+  .stat.saved .value { color: var(--accent); }
+  .stat.risk .value { color: var(--danger); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .badge.ok { background: #e6f4ee; color: var(--accent); }
+  .badge.risk { background: #fdece3; color: var(--danger); }
+  .alloc-list { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  .status-line { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; color: var(--muted); }
+  #loading { padding: 40px; text-align: center; color: var(--muted); }
+</style>
+</head>
+<body>
+
+<h1>Curtailment Forecasting & Flexibility Dispatch — Live Dashboard</h1>
+<p class="subtitle">Simulated feeder · predicted generation vs. safe transmission capacity, with automatic flexible-load dispatch</p>
+
+<div class="summary-row" id="summary"></div>
+
+<div class="grid">
+  <div class="card">
+    <h2>Predicted Generation vs. Feeder Capacity (next 12 hours)</h2>
+    <canvas id="chart" height="110"></canvas>
+  </div>
+
+  <div class="card">
+    <h2>Hourly Detail</h2>
+    <div id="loading">Loading forecast…</div>
+    <table id="detail-table" style="display:none">
+      <thead>
+        <tr><th>Hour</th><th>Gen (MW)</th><th>Status</th></tr>
+      </thead>
+      <tbody id="detail-body"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+const API_BASE = "http://localhost:8000";
+
+async function loadSimulation() {
+  const res = await fetch(`${API_BASE}/api/simulate?start_hour=6&n_hours=12`);
+  const data = await res.json();
+  renderSummary(data);
+  renderChart(data);
+  renderTable(data);
+}
+
+function renderSummary(data) {
+  const { total_at_risk_mwh, total_saved_mwh, total_unresolved_mwh } = data.summary;
+  document.getElementById("summary").innerHTML = `
+    <div class="stat risk">
+      <div class="label">Total Curtailment Risk Detected</div>
+      <div class="value">${total_at_risk_mwh} MWh</div>
+    </div>
+    <div class="stat saved">
+      <div class="label">Redirected to Flexible Loads</div>
+      <div class="value">${total_saved_mwh} MWh</div>
+    </div>
+    <div class="stat">
+      <div class="label">Still Unresolved</div>
+      <div class="value">${total_unresolved_mwh} MWh</div>
+    </div>
+  `;
+}
+
+function renderChart(data) {
+  const labels = data.timeline.map(p => `${Math.round(p.hour)}:00`);
+  const generation = data.timeline.map(p => p.predicted_generation_mw);
+  const capacity = data.timeline.map(() => data.feeder_capacity_mw);
+
+  new Chart(document.getElementById("chart"), {
+    type: "line",
+    data: {
+      labels,
+      datasets: [
+        {
+          label: "Predicted Generation (MW)",
+          data: generation,
+          borderColor: "#1a7f5a",
+          backgroundColor: "rgba(26,127,90,0.08)",
+          fill: true,
+          tension: 0.35,
+          pointRadius: 3,
+        },
+        {
+          label: "Feeder Safe Capacity (MW)",
+          data: capacity,
+          borderColor: "#9ca3af",
+          borderDash: [6, 4],
+          pointRadius: 0,
+          fill: false,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { position: "bottom" } },
+      scales: {
+        y: { title: { display: true, text: "MW" }, beginAtZero: true },
+        x: { title: { display: true, text: "Hour of day" } },
+      },
+    },
+  });
+}
+
+function renderTable(data) {
+  const body = document.getElementById("detail-body");
+  body.innerHTML = data.timeline.map(p => {
+    const statusBadge = p.at_risk
+      ? `<span class="badge risk">Risk → Resolved</span>`
+      : `<span class="badge ok">Normal</span>`;
+    const allocs = p.allocations && p.allocations.length
+      ? `<div class="alloc-list">${p.allocations.map(a => `${a.load_name}: +${a.allocated_mw} MW`).join("<br/>")}</div>`
+      : "";
+    return `<tr>
+      <td>${Math.round(p.hour)}:00</td>
+      <td>${p.predicted_generation_mw}</td>
+      <td>${statusBadge}${allocs}</td>
+    </tr>`;
+  }).join("");
+
+  document.getElementById("loading").style.display = "none";
+  document.getElementById("detail-table").style.display = "table";
+}
+
+loadSimulation().catch(err => {
+  document.getElementById("loading").innerText =
+    "Could not reach backend at " + API_BASE + " — make sure `uvicorn main:app --reload --port 8000` is running.";
+  console.error(err);
+});
+</script>
+
+</body>
+</html>
